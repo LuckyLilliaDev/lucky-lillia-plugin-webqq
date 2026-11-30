@@ -10,6 +10,7 @@ import type { ForwardMessageItem, ForwardMessageSegment } from '../../../utils/w
 import { useImageRkeyStore } from '../../../stores/imageRkeyStore'
 import { showToast } from '../common'
 import { MarkdownElement } from './MarkdownElement'
+import { ArkElement } from './ArkElement'
 export { hasValidContent } from '../../../utils/messageContent'
 
 export const ImagePreviewContext = React.createContext<{
@@ -273,7 +274,7 @@ const BuiltinElement = memo<{ element: MessageElement; message?: RawMessage }>((
         return <ArkForwardMsgRenderer arkData={arkData} />
       }
     } catch { /* ignore */ }
-    return <span>[卡片消息]</span>
+    return <ArkElement content={element.arkElement.bytesData} />
   }
   if (element.marketFaceElement) {
     const { emojiId, faceName, supportSize } = element.marketFaceElement
