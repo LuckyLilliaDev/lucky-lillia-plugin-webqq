@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { FileText, Play } from 'lucide-react'
+import { FileText, Hash, Play } from 'lucide-react'
 import { parseArkCard } from '../../../utils/arkCard'
 
 function CardImage({ src, icon = false, video = false }: { src: string; icon?: boolean; video?: boolean }) {
@@ -30,10 +30,14 @@ export function ArkElement({ content }: { content: string }) {
       {!!card.stats?.length && <span className="flex flex-wrap gap-3 mt-1 text-xs opacity-60">
         {card.stats.map(item => <span key={item.label}>{count(item.value)} {item.label}</span>)}
       </span>}
-      <span className="flex items-center gap-1.5 border-t border-current/10 mt-2 pt-2 text-xs opacity-70">
+      <span className={'flex items-center gap-1.5 mt-2 text-xs opacity-70' + (card.kind === 'forum' ? '' : ' border-t border-current/10 pt-2')}>
         {card.icon ? <CardImage key={card.icon} src={card.icon} icon /> : <FileText size={14} className="flex-shrink-0" aria-hidden="true" />}
         <span className="min-w-0 break-words">{card.source || card.label}</span>
       </span>
+      {card.kind === 'forum' && <span className="flex items-center gap-1.5 border-t border-current/10 mt-2 pt-2 text-xs">
+        <Hash size={15} strokeWidth={2.5} className="flex-shrink-0 text-sky-500" aria-hidden="true" />
+        <span className="opacity-80">腾讯频道</span>
+      </span>}
     </span>
   </>
   const className = 'block max-w-full rounded-xl border border-current/10 bg-black/5 dark:bg-white/5 overflow-hidden text-inherit no-underline whitespace-normal'
