@@ -7,6 +7,7 @@ import { createNotificationRoutes } from './notifications'
 import { createChatsRoutes } from './chats'
 import { createActionsRoutes } from './actions'
 import { createGroupFilesRoutes } from './groupFiles'
+import { createFlashFilesRoutes } from './flashFiles'
 import { createFaceRoutes } from './face'
 import { forwardEvents } from './events'
 import { Hono } from 'hono'
@@ -37,6 +38,7 @@ export function createWebQQRoutes(ctx: Context, options: WebQQRoutesOptions): Ho
   router.route('/', createChatsRoutes(ctx))
   router.route('/', createActionsRoutes(ctx))
   router.route('/', createGroupFilesRoutes(ctx))
+  router.route('/', createFlashFilesRoutes(ctx))
 
   // The account the page scopes its stores and caches to
   router.get('/self', c => c.json({

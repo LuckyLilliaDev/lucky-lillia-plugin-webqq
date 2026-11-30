@@ -9,6 +9,8 @@ import { translatePttToText, getAudioBlob, getForwardMessages, getPrivateFileUrl
 import type { ForwardMessageItem, ForwardMessageSegment } from '../../../utils/webqqApi'
 import { useImageRkeyStore } from '../../../stores/imageRkeyStore'
 import { showToast } from '../common'
+import { MarkdownElement } from './MarkdownElement'
+export { hasValidContent } from '../../../utils/messageContent'
 
 export const ImagePreviewContext = React.createContext<{
   showPreview: (url: string) => void
@@ -74,6 +76,7 @@ const BuiltinElement = memo<{ element: MessageElement; message?: RawMessage }>((
   }, [element])
 
   if (element.textElement) return <span className="whitespace-pre-wrap break-all" style={{ overflowWrap: 'anywhere', wordBreak: 'break-all' }}>{element.textElement.content}</span>
+  if (element.markdownElement) return <MarkdownElement content={element.markdownElement.content} message={message} />
   if (element.picElement) {
     const pic = element.picElement
     const url = pic.originImageUrl ? (pic.originImageUrl.startsWith('http') ? pic.originImageUrl : `https://gchat.qpic.cn${pic.originImageUrl}`) : ''
@@ -356,21 +359,6 @@ function formatFileSize(bytes: number): string {
     i++
   }
   return `${n.toFixed(n >= 100 || i === 0 ? 0 : n >= 10 ? 1 : 2)} ${units[i]}`
-}
-
-export const hasValidContent = (element: MessageElement): boolean => {
-  return !!(
-    element.textElement ||
-    element.picElement ||
-    element.fileElement ||
-    element.pttElement ||
-    element.videoElement ||
-    element.faceElement ||
-    element.grayTipElement ||
-    element.arkElement ||
-    element.marketFaceElement ||
-    element.multiForwardMsgElement
-  )
 }
 
 export const isSystemTipMessage = (message: RawMessage): boolean => {

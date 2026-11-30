@@ -2,7 +2,8 @@ import React, { useRef, useCallback, useState, forwardRef, useImperativeHandle, 
 import { Send, Smile, Image as ImageIcon, Paperclip, Reply, X, Sticker } from 'lucide-react'
 import { RichInput, type RichInputRef, type RichInputItem, type MentionState } from './RichInput'
 import { MentionPicker } from './MentionPicker'
-import { EmojiPicker, FavEmojiPicker, type FavEmoji } from '../message'
+import { EmojiPicker } from '../message/EmojiPicker'
+import { FavEmojiPicker, type FavEmoji } from '../message/FavEmojiPicker'
 import { sendMessage, uploadImage, uploadImageByUrl, uploadFile, isValidImageFormat } from '../../../utils/webqqApi'
 import { useWebQQStore, hasVisitedChat } from '../../../stores/webqqStore'
 import { showToast } from '../../common'
@@ -13,6 +14,7 @@ export interface ChatInputRef {
   insertAt: (uid: string, uin: string, name: string) => void
   insertText: (text: string) => void
   focus: () => void
+  sendCommand: (text: string) => Promise<boolean>
 }
 
 interface ChatInputProps {
@@ -49,18 +51,6 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>((props, ref) =
   getCachedMembersRef.current = getCachedMembers
   const fetchGroupMembersRef = useRef(fetchGroupMembers)
   fetchGroupMembersRef.current = fetchGroupMembers
-
-  useImperativeHandle(ref, () => ({
-    insertAt: (uid: string, uin: string, name: string) => {
-      richInputRef.current?.insertAt(uid, uin, name)
-    },
-    insertText: (text: string) => {
-      richInputRef.current?.insertText(text)
-    },
-    focus: () => {
-      richInputRef.current?.focus()
-    }
-  }), [])
 
   useEffect(() => {
     const groupCode = session?.chatType === 2 ? session.peerId : null
@@ -116,19 +106,9 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>((props, ref) =
     richInputRef.current?.cancelMention()
   }, [])
 
-  const handleSend = useCallback(async () => {
-    if (!session || !richInputRef.current) return
-    const items = richInputRef.current.getContent()
-    const isEmpty = richInputRef.current.isEmpty()
-    if (isEmpty) return
-
+  const sendItems = useCallback(async (items: RichInputItem[], currentReplyTo: RawMessage | null): Promise<boolean> => {
+    if (!session) return false
     onSendStart()
-    const currentReplyTo = replyTo
-    richInputRef.current.clear()
-    onReplyCancel()
-    setHasContent(false)
-
-    setTimeout(() => richInputRef.current?.focus(), 0)
 
     const tempItems: TempMessageItem[] = items.map(item => ({
       type: item.type,
@@ -138,7 +118,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>((props, ref) =
       atName: item.atName
     }))
 
-    const tempId = `temp_${Date.now()}`
+    const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2)}`
     onTempMessage({ msgId: tempId, items: tempItems, timestamp: Date.now(), status: 'sending' })
 
     try {
@@ -160,17 +140,38 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>((props, ref) =
         } else if (item.type === 'at' && item.atUid) content.push({ type: 'at', uid: item.atUid, uin: item.atUin, name: item.atName })
       }
 
-      if (content.length === 0) { onTempMessageRemove(tempId); return }
+      if (content.length === 0) { onTempMessageRemove(tempId); return false }
       await sendMessage({ chatType: session.chatType, peerId: session.peerId, content })
       // 发送成功后立即移除临时消息，避免与SSE消息重复显示
       onTempMessageRemove(tempId)
+      return true
     } catch {
       showToast('发送失败', 'error')
       onTempMessageFail(tempId)
+      return false
     } finally {
       onSendEnd()
     }
-  }, [session, replyTo, onSendStart, onSendEnd, onReplyCancel, onTempMessage, onTempMessageRemove, onTempMessageFail])
+  }, [session, onSendStart, onSendEnd, onTempMessage, onTempMessageRemove, onTempMessageFail])
+
+  const handleSend = useCallback(async () => {
+    if (!session || !richInputRef.current || richInputRef.current.isEmpty()) return
+    const items = richInputRef.current.getContent()
+    const currentReplyTo = replyTo
+    richInputRef.current.clear()
+    onReplyCancel()
+    setHasContent(false)
+    setTimeout(() => richInputRef.current?.focus(), 0)
+    await sendItems(items, currentReplyTo)
+  }, [session, replyTo, onReplyCancel, sendItems])
+
+  useImperativeHandle(ref, () => ({
+    insertAt: (uid, uin, name) => richInputRef.current?.insertAt(uid, uin, name),
+    insertText: text => richInputRef.current?.insertText(text),
+    focus: () => richInputRef.current?.focus(),
+    // Direct commands never read, clear, or send the user's current draft/reply.
+    sendCommand: text => sendItems([{ type: 'text', content: text }], null),
+  }), [sendItems])
 
   const handleEmojiSelect = useCallback((faceId: number) => {
     richInputRef.current?.insertFace(faceId)

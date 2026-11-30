@@ -18,7 +18,9 @@ import { RawMessageBubble, TempMessageBubble, MessageContextMenuContext, AvatarC
 import type { TempMessage, AvatarContextMenuInfo, FriendInfo } from './message/MessageBubble'
 import { MuteDialog, KickConfirmDialog, TitleDialog } from './chat/ChatDialogs'
 import { MessageContextMenu, AvatarContextMenu } from './chat/ContextMenus'
-import { ChatInput } from './chat/ChatInput'
+import { ChatInput, type ChatInputRef } from './chat/ChatInput'
+import { MarkdownActionsContext } from './message/MarkdownActions'
+import { commandUnavailable, executeQQCommand, messageInSession } from '../../utils/qqMarkdownActions'
 import ForwardTargetPicker, { type ForwardTarget } from './chat/ForwardTargetPicker'
 import { EmojiReactionPicker } from './message/EmojiReactionPicker'
 
@@ -223,7 +225,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({ session, onShowMembers, onShowF
 
   const chatWindowRef = useRef<HTMLDivElement>(null)
   const parentRef = useRef<HTMLDivElement>(null)
-  const chatInputRef = useRef<any>(null)
+  const chatInputRef = useRef<ChatInputRef>(null)
   const sessionRef = useRef(session)
   const shouldScrollRef = useRef(true)
   // 给 IntersectionObserver 闭包读: 初始滚到底之前不能触发"滚到顶加载更多", 不然刷新后会一直拉历史
@@ -845,6 +847,31 @@ const ChatWindow: React.FC<ChatWindowProps> = ({ session, onShowMembers, onShowF
     setTempMessages(prev => prev.map(t => t.msgId === msgId ? { ...t, status: 'failed' as const } : t))
   }, [])
 
+  const markdownSessionRef = useRef(session)
+  markdownSessionRef.current = session
+  const markdownActions = useMemo(() => {
+    const member = (id: string) => session?.chatType === 2
+      ? useWebQQStore.getState().getCachedMembers(session.peerId)?.find(m => m.uid === id || m.uin === id)
+      : undefined
+    return {
+      unavailable: (value, message) => multiSelectMode ? '多选模式下不可操作' : commandUnavailable(value, message, session),
+      command: async (value, message) => {
+        const input = chatInputRef.current
+        if (!input || multiSelectMode) throw new Error('当前无法输入消息')
+        await executeQQCommand(value, message, { session: markdownSessionRef.current,
+          insertText: text => input.insertText(text), reply: setReplyTo, sendText: text => input.sendCommand(text),
+        })
+      },
+      previewImage: (url: string) => setPreviewImageUrl(url),
+      mentionName: (id: string) => { const m = member(id); return m ? '@' + (m.card || m.nickname || m.uin) : undefined },
+      mention: (id: string, message: RawMessage) => {
+        if (!messageInSession(message, markdownSessionRef.current) || multiSelectMode) return
+        const m = member(id)
+        if (m) chatInputRef.current?.insertAt(m.uid, m.uin, m.card || m.nickname || m.uin)
+      },
+    } satisfies NonNullable<React.ContextType<typeof MarkdownActionsContext>>
+  }, [session, multiSelectMode])
+
   useEffect(() => {
     if (!appendInputMention) return
     chatInputRef.current?.insertAt?.(appendInputMention.uid, appendInputMention.uin, appendInputMention.name)
@@ -880,6 +907,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({ session, onShowMembers, onShowF
 
   return (
     <ImagePreviewContext.Provider value={imagePreviewContextValue}>
+    <MarkdownActionsContext.Provider value={markdownActions}>
     <VideoPreviewContext.Provider value={videoPreviewContextValue}>
     <FileCardContext.Provider value={fileCardContextValue}>
     <ImageContextMenuContext.Provider value={imageContextMenuValue}>
@@ -1248,6 +1276,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({ session, onShowMembers, onShowF
     </ImageContextMenuContext.Provider>
     </FileCardContext.Provider>
     </VideoPreviewContext.Provider>
+    </MarkdownActionsContext.Provider>
     </ImagePreviewContext.Provider>
   )
 }

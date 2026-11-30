@@ -1,6 +1,6 @@
 import type { WebQQMessage } from '@luckylillia-dev/plugin-sdk/webui'
 import type { RawMessage } from '../types/webqq'
-import { getSelfUid } from './webqqApi'
+import { getSelfUid, getMessageSenderName } from './webqqApi'
 
 const cache = new WeakMap<RawMessage, WebQQMessage>()
 
@@ -14,7 +14,7 @@ export function slotMessage(message: RawMessage): WebQQMessage {
       chatType: Number(message.chatType),
       peerId: String(message.peerUin),
       senderUin: String(message.senderUin),
-      senderName: message.sendMemberName || message.sendNickName || String(message.senderUin),
+      senderName: getMessageSenderName(message),
       time: Number(message.msgTime),
       text: (message.elements ?? []).map(element => element.textElement?.content ?? '').join(''),
       self: message.senderUid === getSelfUid(),

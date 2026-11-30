@@ -2,7 +2,7 @@ import React, { useState, useEffect, memo } from 'react'
 import { Loader2, AlertCircle, RefreshCw } from 'lucide-react'
 import { Slot, useSlotMatches } from '@luckylillia-dev/plugin-sdk/webui'
 import type { RawMessage, GroupMemberItem } from '../../../types/webqq'
-import { formatMessageTime, getSelfUid, getSelfUin, getUserAvatar, getUserDisplayName, setEmojiLike } from '../../../utils/webqqApi'
+import { formatMessageTime, getSelfUid, getSelfUin, getUserAvatar, getUserDisplayName, getMessageSenderName, setEmojiLike } from '../../../utils/webqqApi'
 import { slotMessage } from '../../../utils/slotMessage'
 import { assetUrl } from '../../../context'
 import { MessageElementRenderer, hasValidContent, isSystemTipMessage } from './MessageElements'
@@ -205,7 +205,7 @@ export const RawMessageBubble = memo<{ message: RawMessage; allMessages: RawMess
   // Element types a plugin draws: a message of nothing else is still worth a bubble
   const pluginDrawn = useSlotMatches('webqq.message.element')
 
-  let senderName = message.sendMemberName || message.sendNickName || String(message.senderUin)
+  let senderName = getMessageSenderName(message)
 
   if (message.chatType === 1 && !isSelf && friendsContext) {
     const friend = friendsContext.getFriend(String(message.senderUin))
@@ -369,7 +369,7 @@ export const RawMessageBubble = memo<{ message: RawMessage; allMessages: RawMess
                     {replySourceMsg ? (
                       <div className="space-y-1">
                         <div className="font-medium text-theme-secondary">
-                          {replySourceMsg.sendMemberName || replySourceMsg.sendNickName || replySourceMsg.senderUin}:
+                          {getMessageSenderName(replySourceMsg)}:
                         </div>
                         <div className="text-theme-muted">
                           {replySourceMsg.elements?.filter(el => !el.replyElement).map((el, i) => (

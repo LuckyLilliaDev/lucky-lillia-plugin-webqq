@@ -1,6 +1,7 @@
 import { apiFetch } from './api'
 import { webui } from '../context'
 import type { WebQQAccount } from '../account'
+import { resolveMessageSenderName } from './messageSenderName'
 import type {
   FriendCategory,
   GroupItem,
@@ -17,10 +18,16 @@ import type {
 
 let selfUid: string | null = null
 let selfUin: string | null = null
+let selfNick = ''
 
-export function setSelfInfo(uid: string, uin: string) {
+export function setSelfInfo(uid: string, uin: string, nick = '') {
   selfUid = uid
   selfUin = uin
+  selfNick = nick
+}
+
+export function getMessageSenderName(message: Parameters<typeof resolveMessageSenderName>[0]): string {
+  return resolveMessageSenderName(message, { uid: selfUid, uin: selfUin, nick: selfNick })
 }
 
 export function getSelfUid(): string | null {

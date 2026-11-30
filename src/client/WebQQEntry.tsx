@@ -26,7 +26,7 @@ const WebQQEntry: React.FC = () => {
     setUin(null)
     setNotice(null)
     void waitForWebQQAccount(getLoginInfo, controller.signal, setNotice, info => {
-      setSelfInfo(info.uid, info.uin)
+      setSelfInfo(info.uid, info.uin, info.nick)
       setCurrentUin(info.uin)
       hydrateWebQQStore(info.uin)
     }).then(info => {
