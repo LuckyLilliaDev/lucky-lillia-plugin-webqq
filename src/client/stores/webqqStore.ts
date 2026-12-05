@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type { FriendCategory, GroupItem, RecentChatItem, ChatSession, GroupMemberItem, NotificationItem } from '../types/webqq'
-import { getFriends, getGroups, getRecentChats, getGroupNotifications, getFriendRequests, getDoubtBuddyRequests, getGroupMembers, getUserAvatar, setRecentChatTop } from '../utils/webqqApi'
+import { getFriends, getGroups, getPins, getRecentChats, getGroupNotifications, getFriendRequests, getDoubtBuddyRequests, getGroupMembers, getUserAvatar, getGroupAvatar, setRecentChatTop } from '../utils/webqqApi'
 import { GroupNotifyType, GroupNotifyStatus } from '../types/webqq'
 
 const STORAGE_NAME = 'webqq-storage'
@@ -12,6 +12,62 @@ const STORAGE_NAME = 'webqq-storage'
 let activeUin = ''
 // Switching A -> B -> A must still reject work started during the first activation of A.
 let accountGeneration = 0
+let pinRevision = 0
+
+const pinKey = (chatType: number, peerId: string) => `${chatType === 2 ? 2 : 1}_${peerId}`
+const compareRecentChats = (a: RecentChatItem, b: RecentChatItem) =>
+  Number(!!b.pinned) - Number(!!a.pinned) || b.lastTime - a.lastTime
+
+async function loadPins() {
+  try {
+    return await getPins()
+  } catch (error) {
+    console.error('获取置顶列表失败:', error)
+    return null
+  }
+}
+
+function syncPinnedChats(
+  chats: RecentChatItem[],
+  categories: FriendCategory[],
+  groups: GroupItem[],
+  pins: Awaited<ReturnType<typeof loadPins>>,
+): { recentChats: RecentChatItem[], pinnedChatKeys?: string[] } {
+  if (!pins) return { recentChats: chats.sort(compareRecentChats) }
+
+  const friendUids = new Set(pins.friends)
+  const friends = categories.flatMap(category => category.friends).filter(friend => friendUids.has(friend.uid))
+  const keys = new Set([
+    ...friends.map(friend => pinKey(1, friend.uin)),
+    ...pins.groups.map(groupCode => pinKey(2, groupCode)),
+  ])
+  const recentChats = chats.map(chat => {
+    const pinned = keys.has(pinKey(chat.chatType, chat.peerId))
+    return !!chat.pinned === pinned ? chat : { ...chat, pinned }
+  })
+  const existingKeys = new Set(chats.map(chat => pinKey(chat.chatType, chat.peerId)))
+  const addChat = (chat: ChatSession) => {
+    const key = pinKey(chat.chatType, chat.peerId)
+    if (!chat.peerId || chat.peerId === '0' || existingKeys.has(key)) return
+    existingKeys.add(key)
+    recentChats.push({ ...chat, lastMessage: '', lastTime: 0, unreadCount: 0, pinned: true })
+  }
+  friends.forEach(friend => addChat({
+    chatType: 1, peerId: friend.uin,
+    peerName: friend.remark || friend.nickname, peerAvatar: friend.avatar,
+  }))
+  pins.groups.forEach(groupCode => {
+    const group = groups.find(item => item.groupCode === groupCode)
+    // 收进群助手的群仍留在群助手里。
+    if (group?.msgMask === 2) return
+    addChat({
+      chatType: 2, peerId: groupCode,
+      peerName: group?.remarkName || group?.groupName || groupCode,
+      peerAvatar: group?.avatar || getGroupAvatar(groupCode),
+    })
+  })
+  return { recentChats: recentChats.sort(compareRecentChats), pinnedChatKeys: [...keys] }
+}
 
 // uin 未就位前一律空转 -- 宁可不持久化, 也不能读写到别的账号的桶
 const accountStorage = createJSONStorage(() => ({
@@ -80,6 +136,7 @@ interface WebQQState {
   friendCategories: FriendCategory[]
   groups: GroupItem[]
   recentChats: RecentChatItem[]
+  pinnedChatKeys: string[]
 
   // 用于排序
   groupLastTimeMap: Record<string, number>
@@ -168,6 +225,7 @@ const INITIAL_PERSISTED = {
 }
 
 const INITIAL_TRANSIENT = {
+  pinnedChatKeys: [] as string[],
   contactsLoading: false,
   contactsError: null as string | null,
   groupAssistantMode: 'normal' as GroupAssistantMode,
@@ -421,6 +479,7 @@ export const useWebQQStore = create<WebQQState>()(
 
       loadContacts: async () => {
         const generation = accountGeneration
+        const revision = pinRevision
         const state = get()
 
         if (state.isContactsCacheValid()) {
@@ -432,12 +491,16 @@ export const useWebQQStore = create<WebQQState>()(
         set({ contactsLoading: true, contactsError: null })
 
         try {
-          const [categoriesData, groupsData, recentData] = await Promise.all([
+          const [categoriesData, groupsData, recentData, pinsData] = await Promise.all([
             getFriends(),
             getGroups(),
-            getRecentChats()
+            getRecentChats(),
+            loadPins(),
           ])
           if (generation !== accountGeneration) return
+
+          // 请求期间可能收到新消息或修改置顶，合并时读取最新状态。
+          const state = get()
 
           const validRecentData = recentData.filter(item =>
             item.peerId && item.peerId !== '0' && item.peerId !== ''
@@ -465,11 +528,13 @@ export const useWebQQStore = create<WebQQState>()(
             }
           })
 
-          const mergedRecent = Array.from(localRecentMap.values())
-            .sort((a, b) => b.lastTime - a.lastTime)
+          const pinnedState = syncPinnedChats(
+            Array.from(localRecentMap.values()), categoriesData, groupsData,
+            revision === pinRevision ? pinsData : null,
+          )
 
-          const groupLastTimeMap: Record<string, number> = {}
-          const groupLastMessageMap: Record<string, string> = {}
+          const groupLastTimeMap: Record<string, number> = { ...state.groupLastTimeMap }
+          const groupLastMessageMap: Record<string, string> = { ...state.groupLastMessageMap }
           validRecentData.forEach(item => {
             if (item.chatType === 2) {
               groupLastTimeMap[item.peerId] = item.lastTime
@@ -482,7 +547,7 @@ export const useWebQQStore = create<WebQQState>()(
           set({
             friendCategories: categoriesData,
             groups: groupsData,
-            recentChats: mergedRecent,
+            ...pinnedState,
             groupLastTimeMap,
             groupLastMessageMap,
             contactsCacheTimestamp: Date.now(),
@@ -509,11 +574,13 @@ export const useWebQQStore = create<WebQQState>()(
 
       refreshContacts: async () => {
         const generation = accountGeneration
+        const revision = pinRevision
         try {
-          const [categoriesData, groupsData, recentData] = await Promise.all([
+          const [categoriesData, groupsData, recentData, pinsData] = await Promise.all([
             getFriends(),
             getGroups(),
-            getRecentChats()
+            getRecentChats(),
+            loadPins(),
           ])
           if (generation !== accountGeneration) return
 
@@ -545,8 +612,10 @@ export const useWebQQStore = create<WebQQState>()(
             }
           })
 
-          const mergedRecent = Array.from(localRecentMap.values())
-            .sort((a, b) => b.lastTime - a.lastTime)
+          const pinnedState = syncPinnedChats(
+            Array.from(localRecentMap.values()), categoriesData, groupsData,
+            revision === pinRevision ? pinsData : null,
+          )
 
           const groupLastTimeMap: Record<string, number> = { ...state.groupLastTimeMap }
           const groupLastMessageMap: Record<string, string> = { ...state.groupLastMessageMap }
@@ -562,7 +631,7 @@ export const useWebQQStore = create<WebQQState>()(
           set({
             friendCategories: categoriesData,
             groups: groupsData,
-            recentChats: mergedRecent,
+            ...pinnedState,
             groupLastTimeMap,
             groupLastMessageMap,
             contactsCacheTimestamp: Date.now()
@@ -674,11 +743,12 @@ export const useWebQQStore = create<WebQQState>()(
             peerAvatar: avatar,
             lastMessage,
             lastTime,
-            unreadCount: isCurrentChat ? 0 : 1
+            unreadCount: isCurrentChat ? 0 : 1,
+            pinned: state.pinnedChatKeys.includes(pinKey(chatType, peerId)),
           }
 
           return {
-            recentChats: [newChat, ...dedupedChats],
+            recentChats: [newChat, ...dedupedChats].sort(compareRecentChats),
             groupLastTimeMap: newGroupLastTimeMap,
             groupLastMessageMap: newGroupLastMessageMap
           }
@@ -696,6 +766,7 @@ export const useWebQQStore = create<WebQQState>()(
         try {
           await setRecentChatTop(chatType, peerId, newPinnedState)
           if (generation !== accountGeneration) return
+          pinRevision++
 
           set((state) => {
             const chats = state.recentChats.map(item => {
@@ -704,12 +775,11 @@ export const useWebQQStore = create<WebQQState>()(
               }
               return item
             })
-            chats.sort((a, b) => {
-              if (a.pinned && !b.pinned) return -1
-              if (!a.pinned && b.pinned) return 1
-              return b.lastTime - a.lastTime
-            })
-            return { recentChats: chats }
+            const keys = new Set(state.pinnedChatKeys)
+            const key = pinKey(chatType, peerId)
+            if (newPinnedState) keys.add(key)
+            else keys.delete(key)
+            return { recentChats: chats.sort(compareRecentChats), pinnedChatKeys: [...keys] }
           })
         } catch (error) {
           if (generation !== accountGeneration) return

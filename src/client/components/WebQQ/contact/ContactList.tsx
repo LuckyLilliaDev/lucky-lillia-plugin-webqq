@@ -518,7 +518,7 @@ export const RecentListItem: React.FC<RecentListItemProps> = ({ item, displayNam
         <div className="flex items-center justify-between">
           <span className="text-sm font-medium text-theme truncate">{displayName}</span>
           <span className="text-xs text-theme-hint flex-shrink-0 ml-2">
-            {formatMessageTime(item.lastTime)}
+            {item.lastTime > 0 ? formatMessageTime(item.lastTime) : ''}
           </span>
         </div>
         <div className="text-xs text-theme-hint truncate mt-0.5">{item.lastMessage}</div>

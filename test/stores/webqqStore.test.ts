@@ -4,6 +4,9 @@ vi.mock('../../src/client/utils/webqqApi', () => ({
   getFriends: vi.fn(async () => []),
   getGroups: vi.fn(async () => []),
   getRecentChats: vi.fn(async () => []),
+  getPins: vi.fn(async () => ({ friends: [], groups: [] })),
+  getUserAvatar: vi.fn((uin: string) => `avatar:${uin}`),
+  getGroupAvatar: vi.fn((groupCode: string) => `avatar:${groupCode}`),
   getGroupNotifications: vi.fn(async () => []),
   getFriendRequests: vi.fn(async () => []),
   getDoubtBuddyRequests: vi.fn(async () => []),
@@ -12,7 +15,7 @@ vi.mock('../../src/client/utils/webqqApi', () => ({
 }))
 
 import { useWebQQStore, hydrateWebQQStore, hasVisitedChat, markChatVisited, hasFetchedMembers, markMembersFetched } from '../../src/client/stores/webqqStore'
-import { getFriends, getGroups, getRecentChats, getGroupMembers, getFriendRequests, setRecentChatTop } from '../../src/client/utils/webqqApi'
+import { getFriends, getGroups, getPins, getRecentChats, getGroupMembers, getFriendRequests, setRecentChatTop } from '../../src/client/utils/webqqApi'
 
 const store = new Map<string, string>()
 const g = globalThis as unknown as { localStorage: Storage }
@@ -271,5 +274,119 @@ describe('webqqStore 进行中请求的账号隔离', () => {
     await expect(changing).resolves.toBeUndefined()
     expect(useWebQQStore.getState().recentChats[0].pinned).toBeUndefined()
     expect(readBucket('B')).toEqual(before)
+  })
+})
+
+describe('webqqStore 服务器置顶同步', () => {
+  beforeEach(() => {
+    resetStore()
+    hydrateWebQQStore('A')
+  })
+
+  const friend = { uid: 'u_friend', uin: '123', nickname: '好友', remark: '备注', avatar: 'friend-avatar', online: false }
+  const category = { categoryId: 1, categoryName: '好友', categorySort: 0, onlineCount: 0, memberCount: 1, friends: [friend] }
+  const group = { groupCode: '456', groupName: '群聊', avatar: 'group-avatar', memberCount: 1, isTop: false }
+
+  it.each(['loadContacts', 'refreshContacts'] as const)('%s 在无本地缓存时恢复好友和群置顶，好友 UID 映射为 QQ 号', async action => {
+    vi.mocked(getFriends).mockResolvedValueOnce([category])
+    vi.mocked(getGroups).mockResolvedValueOnce([group, { ...group, groupCode: 'assistant', msgMask: 2 }])
+    vi.mocked(getPins).mockResolvedValueOnce({ friends: ['u_friend'], groups: ['456', 'assistant'] })
+
+    await useWebQQStore.getState()[action]()
+
+    expect(getPins).toHaveBeenCalledOnce()
+    expect(useWebQQStore.getState().recentChats).toEqual([
+      { chatType: 1, peerId: '123', peerName: '备注', peerAvatar: 'friend-avatar', lastMessage: '', lastTime: 0, unreadCount: 0, pinned: true },
+      { chatType: 2, peerId: '456', peerName: '群聊', peerAvatar: 'group-avatar', lastMessage: '', lastTime: 0, unreadCount: 0, pinned: true },
+    ])
+    expect(useWebQQStore.getState().unreadCounts).toEqual({})
+  })
+
+  it.each(['loadContacts', 'refreshContacts'] as const)('%s 同步取消置顶，保留消息和未读数，按置顶及时间排序', async action => {
+    const pinned = { ...chat('456'), lastMessage: '原消息', unreadCount: 5, lastTime: 10 }
+    const unpinned = { ...chat('old-pin'), pinned: true, lastTime: 30 }
+    useWebQQStore.setState({ recentChats: [unpinned, chat('normal'), pinned] })
+    vi.mocked(getPins).mockResolvedValueOnce({ friends: [], groups: ['456'] })
+
+    await useWebQQStore.getState()[action]()
+
+    expect(useWebQQStore.getState().recentChats).toEqual([
+      { ...pinned, pinned: true }, { ...unpinned, pinned: false }, chat('normal'),
+    ])
+  })
+
+  it.each(['loadContacts', 'refreshContacts'] as const)('%s 的置顶接口失败不阻断联系人加载，也不清除本地置顶', async action => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const pinned = { ...chat('456'), pinned: true }
+    useWebQQStore.setState({ recentChats: [{ ...chat('new'), lastTime: 99 }, pinned] })
+    vi.mocked(getFriends).mockResolvedValueOnce([category])
+    vi.mocked(getPins).mockRejectedValueOnce(new Error('pins unavailable'))
+    try {
+      await useWebQQStore.getState()[action]()
+      expect(useWebQQStore.getState().friendCategories).toEqual([category])
+      expect(useWebQQStore.getState().recentChats[0]).toEqual(pinned)
+      expect(useWebQQStore.getState().contactsError).toBeNull()
+    } finally {
+      errorLog.mockRestore()
+    }
+  })
+
+  it('缓存有效时仍在后台同步服务器置顶', async () => {
+    useWebQQStore.setState({ friendCategories: [category], contactsCacheTimestamp: Date.now() })
+    vi.mocked(getFriends).mockResolvedValueOnce([category])
+    vi.mocked(getPins).mockResolvedValueOnce({ friends: ['u_friend'], groups: [] })
+    await useWebQQStore.getState().loadContacts()
+    await vi.waitFor(() => expect(useWebQQStore.getState().recentChats[0]).toMatchObject({ peerId: '123', pinned: true }))
+  })
+
+  it.each(['loadContacts', 'refreshContacts'] as const)('%s 等待置顶列表时收到的新消息不会丢失', async action => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof getPins>>>()
+    vi.mocked(getPins).mockReturnValueOnce(pending.promise)
+    const loading = useWebQQStore.getState()[action]()
+    useWebQQStore.getState().updateRecentChat(2, '456', '新消息', 123)
+    pending.resolve({ friends: [], groups: ['456'] })
+    await loading
+    expect(useWebQQStore.getState().recentChats).toEqual([
+      expect.objectContaining({ peerId: '456', lastMessage: '新消息', lastTime: 123, unreadCount: 1, pinned: true }),
+    ])
+    expect(useWebQQStore.getState().groupLastMessageMap['456']).toBe('新消息')
+  })
+
+  it('新会话不会挤到置顶之前，删除后重新收到消息仍恢复服务器置顶', async () => {
+    vi.mocked(getPins).mockResolvedValueOnce({ friends: [], groups: ['456'] })
+    await useWebQQStore.getState().loadContacts()
+    useWebQQStore.getState().updateRecentChat(2, 'normal', '普通消息', 100)
+    expect(useWebQQStore.getState().recentChats.map(item => item.peerId)).toEqual(['456', 'normal'])
+    useWebQQStore.getState().removeRecentChat(2, '456')
+    useWebQQStore.getState().updateRecentChat(2, '456', '置顶消息', 99)
+    expect(useWebQQStore.getState().recentChats[0]).toMatchObject({ peerId: '456', pinned: true })
+  })
+
+  it('刷新中的旧置顶快照不会覆盖用户刚完成的取消置顶', async () => {
+    useWebQQStore.setState({ recentChats: [{ ...chat('456'), pinned: true }] })
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof getPins>>>()
+    vi.mocked(getPins).mockReturnValueOnce(pending.promise)
+    const refreshing = useWebQQStore.getState().refreshContacts()
+    await useWebQQStore.getState().togglePinChat(2, '456')
+    pending.resolve({ friends: [], groups: ['456'] })
+    await refreshing
+    expect(useWebQQStore.getState().recentChats[0].pinned).toBe(false)
+  })
+
+  it('切换账号后丢弃旧账号延迟返回的置顶列表并清空置顶索引', async () => {
+    vi.mocked(getPins).mockResolvedValueOnce({ friends: [], groups: ['456'] })
+    await useWebQQStore.getState().loadContacts()
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof getPins>>>()
+    vi.mocked(getPins).mockReturnValueOnce(pending.promise)
+    const refreshing = useWebQQStore.getState().refreshContacts()
+    hydrateWebQQStore('B')
+    const before = store.get('B-webqq-storage')
+    pending.resolve({ friends: [], groups: ['old'] })
+    await refreshing
+    expect(useWebQQStore.getState().recentChats).toEqual([])
+    expect(useWebQQStore.getState().pinnedChatKeys).toEqual([])
+    expect(store.get('B-webqq-storage')).toBe(before)
+    useWebQQStore.getState().updateRecentChat(2, '456', 'B 的消息', 100)
+    expect(useWebQQStore.getState().recentChats[0].pinned).toBe(false)
   })
 })
