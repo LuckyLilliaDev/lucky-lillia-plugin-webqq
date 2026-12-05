@@ -16,8 +16,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type {} from '@luckylillia-dev/plugin-sdk'
 import type {} from '@luckylillia-dev/plugin-nt-protocol/contracts'
-import { SendElement, installFFmpegBridge } from '@luckylillia-dev/plugin-nt-protocol/api'
-import { SendPicElement } from '@luckylillia-dev/plugin-nt-protocol/api'
+import { SendElement, SendPicElement } from '@luckylillia-dev/plugin-nt-protocol/api'
 import { WebQQSchema } from './settings'
 
 export interface WebQQRoutesOptions {
@@ -76,7 +75,6 @@ export const WebQQ = {
   async apply(ctx: Context) {
     // The settings are the WebUI's to read: taking them in place keeps the open chats' streams through a change
     ctx.on('internal/update', () => {})
-    installFFmpegBridge(ctx)
     const uploadDir = path.join(await ctx.storage.dir(), 'uploads')
     mkdirSync(uploadDir, { recursive: true })
     const sseClients = new Set<SSEStreamingApi>()

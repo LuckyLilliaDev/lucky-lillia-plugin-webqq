@@ -12,12 +12,13 @@ if (path.dirname(output) !== root || path.basename(output) !== 'lib') throw new 
 await fs.rm(output, { recursive: true, force: true })
 const backend = await build({
   absWorkingDir: root, entryPoints: ['src/index.ts'], outfile: 'lib/index.js', bundle: true,
-  format: 'esm', platform: 'node', target: 'node22', sourcemap: true, metafile: true, external: ['cordis', 'cosmokit', 'schemastery', '@luckylillia-dev/plugin-sdk', '@luckylillia-dev/plugin-sdk/*'],
+  format: 'esm', platform: 'node', target: 'node22', sourcemap: true, metafile: true, external: ['cordis', 'cosmokit', 'schemastery', '@luckylillia-dev/plugin-sdk', '@luckylillia-dev/plugin-sdk/*', '@luckylillia-dev/plugin-nt-protocol/*'],
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
 })
 const forbidden = Object.keys(backend.metafile.inputs).filter(file =>
-  /(?:^|[/\\])(?:native|qqProtocol|direct-lib)(?:[/\\])/.test(file) || /LuckyLillia\.Bot[/\\]src/.test(file))
-if (forbidden.length) throw new Error('WebQQ may only bundle public NTQQ helpers: ' + forbidden.join(', '))
+  /(?:^|[/\\])(?:native|qqProtocol|direct-lib)(?:[/\\])/.test(file) || /LuckyLillia\.Bot[/\\]src/.test(file)
+  || /(?:@luckylillia-dev[/\\]plugin-nt-protocol|lucky-lillia-plugin-ntqq-protocol)(?:[/\\]|$)/.test(file))
+if (forbidden.length) throw new Error('WebQQ must import NTQQ public modules externally instead of bundling them: ' + forbidden.join(', '))
 const config = ts.readConfigFile(path.join(root, 'tsconfig.json'), ts.sys.readFile)
 const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root)
 const program = ts.createProgram(parsed.fileNames.filter(file => !file.replaceAll('\\', '/').includes('/client/')), {
